@@ -1,0 +1,26 @@
+---
+title: "P8105 Homework 6"
+author: "Harrison Wei"
+date: "December 2, 2026"
+output: github_document
+---
+
+```{r setup, include=FALSE}
+library(dplyr)
+library(ggplot2)
+library(tidyr)
+
+knitr::opts_chunk$set(
+  message = FALSE,
+  fig.width = 7,
+  fig.height = 4.2
+)
+
+theme_set(theme_minimal(base_size = 12))
+```
+
+## Problem 1. Homicide case resolution
+
+## Problem 2. Central Park weather
+
+## Problem 3. Predicting birthweight
