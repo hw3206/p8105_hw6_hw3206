@@ -34,7 +34,7 @@ homicides_eligible =
     )
   ) |>
   mutate(
-    city_state = paste(city, state, sep = ", "),
+    city_state = paste(city, toupper(state), sep = ", "),
     solved = disposition == "Closed by arrest"
   ) |>
   filter(
