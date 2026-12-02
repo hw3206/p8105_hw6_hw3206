@@ -169,7 +169,11 @@ weather_intervals =
   )
 
 weather_intervals |>
-  knitr::kable(digits = 4, col.names = c("Statistic", "2.5%", "97.5%"))
+  knitr::kable(
+    digits = 3,
+    format.args = list(big.mark = ","),
+    col.names = c("Statistic", "2.5%", "97.5%")
+  )
 ```
 
 ```{r bootstrap-r-squared, fig.alt="Histogram of bootstrap R-squared values concentrated around 0.91."}
@@ -216,3 +220,122 @@ weather_bootstrap |>
 Most ratios are negative, with a median near `r round(median(weather_bootstrap$slope_ratio))`. The `tmin` slope stays positive, while the `prcp` slope can fall very close to zero on either side. Dividing by those small slopes gives the distribution its long tails in both directions. I used all 5,000 draws for the interval, which extends from a large negative value to a large positive one.
 
 ## Problem 3. Predicting birthweight
+
+```{r birthweight-data}
+birthweight =
+  readr::read_csv(
+    "data/birthweight.csv",
+    col_types = readr::cols(.default = readr::col_double())
+  ) |>
+  mutate(
+    babysex = factor(babysex, levels = c(1, 2), labels = c("Male", "Female")),
+    frace = factor(
+      frace,
+      levels = c(1, 2, 3, 4, 8, 9),
+      labels = c("White", "Black", "Asian", "Puerto Rican", "Other", "Unknown")
+    ),
+    mrace = factor(
+      mrace,
+      levels = c(1, 2, 3, 4, 8),
+      labels = c("White", "Black", "Asian", "Puerto Rican", "Other")
+    ),
+    malform = factor(malform, levels = c(0, 1), labels = c("Absent", "Present"))
+  )
+
+birthweight_missing =
+  birthweight |>
+  summarize(across(everything(), \(column) sum(is.na(column))))
+
+model_data =
+  birthweight |>
+  select(bwt, bhead, blength, gaweeks, babysex, ppwt, wtgain, smoken) |>
+  drop_na()
+```
+
+After recoding sex, parental race and malformation status, there are `r sum(birthweight_missing)` missing values across the dataset. The three models use the same `r format(nrow(model_data), big.mark = ",")` births.
+
+### Proposed model
+
+I started with head circumference and length because both measure the baby's size at birth. I added gestational age and sex, then included pre-pregnancy weight, pregnancy weight gain, and smoking to account for maternal characteristics that could also help predict birthweight. I kept the model additive so each predictor has one slope or contrast. Since the size measurements are taken at delivery, this is a model for birthweight given measurements available at birth.
+
+```{r birthweight-model}
+proposed_formula = bwt ~ bhead + blength + gaweeks + babysex + ppwt + wtgain + smoken
+birthweight_fit = lm(proposed_formula, data = model_data)
+
+birthweight_diagnostics =
+  model_data |>
+  modelr::add_predictions(birthweight_fit) |>
+  modelr::add_residuals(birthweight_fit)
+```
+
+```{r birthweight-residuals, fig.alt="Birthweight residuals are mostly centered near zero, with several large positive errors at low fitted weights."}
+birthweight_diagnostics |>
+  ggplot(aes(x = pred, y = resid)) +
+  geom_hline(yintercept = 0, color = "grey40", linetype = "dashed") +
+  geom_point(alpha = 0.35, size = 1, color = "#285B77") +
+  geom_smooth(method = "loess", formula = y ~ x, se = FALSE, color = "#BA5833") +
+  labs(
+    title = "Residuals from the proposed birthweight model",
+    x = "Fitted birthweight (g)",
+    y = "Observed minus fitted birthweight (g)"
+  )
+```
+
+The residuals are roughly centered around zero where most of the fitted weights fall. Some of the smallest fitted weights have large positive residuals, and `r sum(birthweight_diagnostics$pred < 0)` fitted values are negative. The model can give implausible estimates at the low end, even with a reasonable fit through the middle of the data.
+
+### Cross-validated prediction error
+
+I made 100 random splits with 80% of births for training and 20% for testing. Within each split, all three models use the same training and test rows. I compare test-set root mean squared error (RMSE) in grams.
+
+```{r birthweight-cross-validation}
+set.seed(81056)
+
+cv_errors =
+  model_data |>
+  modelr::crossv_mc(n = 100, test = 0.20) |>
+  mutate(
+    proposed = purrr::map(train, \(train_data) lm(proposed_formula, data = train_data)),
+    length_gestation = purrr::map(
+      train,
+      \(train_data) lm(bwt ~ blength + gaweeks, data = train_data)
+    ),
+    interactions = purrr::map(
+      train,
+      \(train_data) lm(bwt ~ bhead * blength * babysex, data = train_data)
+    )
+  ) |>
+  transmute(
+    .id,
+    Proposed = purrr::map2_dbl(proposed, test, modelr::rmse),
+    `Length + gestation` = purrr::map2_dbl(length_gestation, test, modelr::rmse),
+    `Size × sex interactions` = purrr::map2_dbl(interactions, test, modelr::rmse)
+  )
+
+proposed_wins = with(
+  cv_errors,
+  sum(Proposed < `Length + gestation` & Proposed < `Size × sex interactions`)
+)
+
+cv_long =
+  cv_errors |>
+  pivot_longer(-.id, names_to = "model", values_to = "rmse") |>
+  mutate(model = factor(model, levels = names(cv_errors)[-1]))
+
+cv_long |>
+  summarize(median_rmse = median(rmse), .by = model) |>
+  knitr::kable(digits = 1, col.names = c("Model", "Median test RMSE (g)"))
+```
+
+```{r birthweight-rmse, fig.alt="Test error is lowest for the proposed model, followed by the interaction model and then the length and gestation model."}
+cv_long |>
+  ggplot(aes(x = model, y = rmse)) +
+  geom_violin(fill = "#DBE8EF", color = "#285B77", trim = TRUE) +
+  geom_boxplot(width = 0.15, outlier.shape = NA, fill = "white", color = "#285B77") +
+  labs(
+    title = "Birthweight prediction error across 100 test splits",
+    x = NULL,
+    y = "Test RMSE (g)"
+  )
+```
+
+The proposed model gave the lowest test RMSE in `r proposed_wins` of the 100 splits. Its median error was about 7 g lower than the interaction model's and about 50 g lower than the length-and-gestation model's.
