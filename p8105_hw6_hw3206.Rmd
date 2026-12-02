@@ -124,4 +124,95 @@ city_or |>
 
 ## Problem 2. Central Park weather
 
+```{r central-park-data}
+data("weather_df", package = "p8105.datasets")
+
+central_park =
+  weather_df |>
+  filter(name == "CentralPark_NY") |>
+  select(tmax, tmin, prcp)
+
+weather_data = central_park |> drop_na()
+```
+
+All `r nrow(weather_data)` Central Park days have complete temperature and precipitation measurements. I resample days with replacement and refit the same model 5,000 times. In each fit, I record the usual $R^2$ and divide the `tmin` slope by the `prcp` slope.
+
+```{r weather-bootstrap}
+set.seed(20261202)
+
+weather_bootstrap =
+  weather_data |>
+  modelr::bootstrap(n = 5000) |>
+  mutate(
+    fit = purrr::map(strap, \(draw) lm(tmax ~ tmin + prcp, data = draw)),
+    r_squared = purrr::map_dbl(fit, \(model) broom::glance(model)$r.squared),
+    slopes = purrr::map(fit, \(model) {
+      broom::tidy(model) |>
+        filter(term %in% c("tmin", "prcp")) |>
+        select(term, estimate)
+    })
+  ) |>
+  select(.id, r_squared, slopes) |>
+  unnest(slopes) |>
+  pivot_wider(names_from = term, values_from = estimate) |>
+  mutate(slope_ratio = tmin / prcp)
+
+weather_intervals =
+  weather_bootstrap |>
+  select(r_squared, slope_ratio) |>
+  rename("R-squared" = r_squared, "tmin slope / prcp slope" = slope_ratio) |>
+  pivot_longer(everything(), names_to = "statistic") |>
+  summarize(
+    lower = quantile(value, 0.025),
+    upper = quantile(value, 0.975),
+    .by = statistic
+  )
+
+weather_intervals |>
+  knitr::kable(digits = 4, col.names = c("Statistic", "2.5%", "97.5%"))
+```
+
+```{r bootstrap-r-squared, fig.alt="Histogram of bootstrap R-squared values concentrated around 0.91."}
+weather_bootstrap |>
+  ggplot(aes(x = r_squared)) +
+  geom_histogram(bins = 36, fill = "#285B77", color = "white") +
+  labs(title = "Bootstrap distribution of R-squared", x = "R-squared", y = "Draws")
+```
+
+The $R^2$ values cluster around `r sprintf("%.3f", median(weather_bootstrap$r_squared))` in a single peak with a slightly longer left tail. The middle 95% of the draws covers roughly 0.895 to 0.928.
+
+```{r bootstrap-ratio-full, fig.alt="A full-range histogram of the coefficient ratio, showing a large center spike and very rare draws far to each side."}
+weather_bootstrap |>
+  ggplot(aes(x = slope_ratio)) +
+  geom_histogram(bins = 65, fill = "#285B77", color = "white") +
+  scale_x_continuous(
+    labels = scales::label_number(scale_cut = scales::cut_short_scale())
+  ) +
+  scale_y_continuous(transform = "log1p", breaks = c(0, 1, 10, 100, 1000, 5000)) +
+  labs(
+    title = "Bootstrap coefficient ratio across all 5,000 draws",
+    x = "tmin slope / prcp slope",
+    y = "Draws (log scale)"
+  )
+```
+
+```{r bootstrap-ratio-detail, fig.alt="A closer look at the middle 98 percent of coefficient ratios, with most draws just below zero."}
+ratio_limits = quantile(weather_bootstrap$slope_ratio, c(0.01, 0.99))
+
+weather_bootstrap |>
+  filter(between(slope_ratio, ratio_limits[[1]], ratio_limits[[2]])) |>
+  ggplot(aes(x = slope_ratio)) +
+  geom_histogram(binwidth = 250, boundary = 0, fill = "#285B77", color = "white") +
+  geom_vline(xintercept = 0, color = "grey35", linetype = "dashed") +
+  scale_x_continuous(labels = scales::label_comma()) +
+  labs(
+    title = "A closer look at the coefficient ratio",
+    subtitle = "Central 98% of draws",
+    x = "tmin slope / prcp slope",
+    y = "Draws"
+  )
+```
+
+Most ratios are negative, with a median near `r round(median(weather_bootstrap$slope_ratio))`. The `tmin` slope stays positive, while the `prcp` slope can fall very close to zero on either side. Dividing by those small slopes gives the distribution its long tails in both directions. I used all 5,000 draws for the interval, which extends from a large negative value to a large positive one.
+
 ## Problem 3. Predicting birthweight

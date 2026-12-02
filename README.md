@@ -1,6 +1,6 @@
 # P8105 Homework 6
 
-Open `p8105_hw6_hw3206.Rproj` in RStudio and knit `p8105_hw6_hw3206.Rmd` to GitHub Markdown. The report uses dplyr, ggplot2, tidyr, readr, purrr, broom, modelr, p8105.datasets, knitr, and rmarkdown. Install any missing packages before knitting. The [course datasets package](https://github.com/P8105/p8105.datasets) is available on GitHub.
+Open `p8105_hw6_hw3206.Rproj` in RStudio and knit `p8105_hw6_hw3206.Rmd` to GitHub Markdown. The report uses dplyr, ggplot2, tidyr, readr, purrr, broom, modelr, scales, p8105.datasets, knitr, and rmarkdown. Install any missing packages before knitting. The [course datasets package](https://github.com/P8105/p8105.datasets) is available on GitHub.
 
 ## Data sources
 
