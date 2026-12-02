@@ -21,6 +21,107 @@ theme_set(theme_minimal(base_size = 12))
 
 ## Problem 1. Homicide case resolution
 
+I count a case as solved if its disposition is "Closed by arrest," following the definition used in class. After excluding the four cities listed in the assignment, I keep cases with Black or White victims. Age is numeric, and Female and White are the reference levels for sex and race.
+
+```{r homicide-data}
+homicides_eligible =
+  readr::read_csv(
+    "data/homicides.csv",
+    na = c("", "Unknown"),
+    col_types = readr::cols(
+      .default = readr::col_character(),
+      victim_age = readr::col_double()
+    )
+  ) |>
+  mutate(
+    city_state = paste(city, state, sep = ", "),
+    solved = disposition == "Closed by arrest"
+  ) |>
+  filter(
+    !city_state %in% c("Dallas, TX", "Phoenix, AZ", "Kansas City, MO", "Tulsa, AL"),
+    victim_race %in% c("Black", "White")
+  ) |>
+  mutate(
+    victim_sex = factor(victim_sex, levels = c("Female", "Male")),
+    victim_race = factor(victim_race, levels = c("White", "Black"))
+  ) |>
+  select(city_state, solved, victim_age, victim_sex, victim_race)
+
+homicides = homicides_eligible |> drop_na()
+```
+
+Among eligible cases, `r nrow(homicides_eligible) - nrow(homicides)` are missing victim age or sex. The models use the remaining `r format(nrow(homicides), big.mark = ",")` cases.
+
+### Baltimore
+
+```{r baltimore-model}
+baltimore = homicides |> filter(city_state == "Baltimore, MD")
+
+baltimore_fit = glm(
+  solved ~ victim_age + victim_sex + victim_race,
+  data = baltimore,
+  family = binomial()
+)
+
+male_odds_ratio = function(fit) {
+  broom::tidy(fit, conf.int = TRUE, exponentiate = TRUE) |>
+    filter(term == "victim_sexMale") |>
+    select(estimate, conf.low, conf.high)
+}
+
+baltimore_or = male_odds_ratio(baltimore_fit)
+
+baltimore_or |>
+  knitr::kable(
+    digits = 3,
+    col.names = c("Adjusted OR", "Lower 95% limit", "Upper 95% limit")
+  )
+```
+
+In Baltimore, comparing victims of the same age and race, the estimated odds of an arrest were about `r sprintf("%.2f", baltimore_or$estimate)` times as high for a male victim as for a female victim (95% CI `r sprintf("%.2f to %.2f", baltimore_or$conf.low, baltimore_or$conf.high)`).
+
+### City-by-city estimates
+
+```{r city-models}
+city_or =
+  homicides |>
+  nest(.by = city_state) |>
+  mutate(
+    fit = purrr::map(
+      data,
+      \(city_data) glm(
+        solved ~ victim_age + victim_sex + victim_race,
+        data = city_data,
+        family = binomial()
+      )
+    ),
+    result = purrr::map(fit, male_odds_ratio)
+  ) |>
+  select(city_state, result) |>
+  unnest(result) |>
+  mutate(city_state = reorder(city_state, estimate))
+```
+
+```{r city-odds-ratios, fig.height=11.5, fig.width=8, fig.alt="Horizontal confidence intervals for 47 city-specific odds ratios, most with point estimates below one."}
+city_or |>
+  ggplot(aes(x = estimate, y = city_state, xmin = conf.low, xmax = conf.high)) +
+  geom_vline(xintercept = 1, linetype = "dashed", color = "grey45") +
+  geom_pointrange(orientation = "y", color = "#285B77", linewidth = 0.4) +
+  scale_x_log10(
+    breaks = c(0.125, 0.25, 0.5, 1, 2, 4),
+    labels = c("0.125", "0.25", "0.5", "1", "2", "4")
+  ) +
+  labs(
+    title = "Homicide case resolution by victim sex",
+    subtitle = "City estimates adjust for victim age and race",
+    x = "Adjusted odds ratio, male vs. female (log scale)",
+    y = NULL
+  ) +
+  theme(panel.grid.minor = element_blank())
+```
+
+`r sum(city_or$estimate < 1)` of the `r nrow(city_or)` city estimates are below 1. In `r sum(city_or$conf.high < 1)` cities, the entire 95% interval is below 1. The estimates for Chicago and Long Beach are both about 0.41, but Chicago's interval is much narrower. Albuquerque has the highest estimate, with an interval that still includes 1.
+
 ## Problem 2. Central Park weather
 
 ## Problem 3. Predicting birthweight
